@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "airport-ev-sim: stochastic simulation of EV charging demand at airports"
+type: software
+version: 0.1.0
+date-released: 2026-11-27
+license: MIT
+repository-code: "https://github.com/abdulla4321/airport-ev-sim"
+authors:
+  - family-names: "Mehadi"
+    given-names: "Abdullah Al"
+    # orcid: "https://orcid.org/0000-0000-0000-0000"
+keywords:
+  - electric vehicles
+  - EV charging
+  - airport
+  - load profile
+  - Monte Carlo simulation

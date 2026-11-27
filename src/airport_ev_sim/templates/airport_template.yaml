@@ -1,0 +1,136 @@
+# =============================================================================
+# airport-ev-sim scenario: generic mid-size airport (template)
+#
+# Copy this file, adjust the numbers for your airport, then run:
+#     airport-ev-sim validate airport.yaml     # check + print expected demand
+#     airport-ev-sim run airport.yaml -o results/my_airport
+#
+# Every number below is an illustrative assumption, not data from a real
+# airport. Full reference: docs/configuration.md
+# =============================================================================
+name: Generic mid-size airport
+description: >
+  Template scenario. Replace traffic volumes, EV share, class shares and the
+  arrival / dwell / state-of-charge distributions with local data.
+
+simulation:
+  start: 2025-01-06          # first simulated day (a Monday)
+  days: 7                    # number of days reported
+  warmup_days: 5             # simulated but discarded: lets multi-day parkers build up
+  resolution_min: 15         # time step of load profiles and connectivity matrices
+  seed: 42                   # same seed + same config = identical results
+  charging_strategy: uncontrolled   # uncontrolled | average_rate | delayed
+  target_soc: 1.0            # charge until this state of charge (0-1]
+
+# -----------------------------------------------------------------------------
+# Demand.  mode: traffic  -> EVs/day = vehicles_per_day * ev_share * class share
+#          mode: stalls   -> EVs/day = class stalls * ev_fraction (see SFO example)
+# -----------------------------------------------------------------------------
+demand:
+  mode: traffic
+  vehicles_per_day: 40000    # ALL vehicles (EV + non-EV) entering the airport per day
+  ev_share: 0.08             # fraction of those vehicles that are EVs wanting to charge
+  daily_variation: poisson   # poisson: day-to-day random counts | none: exactly the mean
+
+# -----------------------------------------------------------------------------
+# Vehicle mixes.  Classes sample their vehicles from a mix.  "us_2023" (top-15
+# US EV models of 2023 by registrations) is built in; add your own with
+#   my_mix: {file: my_vehicles.csv}   # columns: model,share,battery_kwh,ac_kw,dc_kw
+# -----------------------------------------------------------------------------
+vehicle_mixes:
+  passenger: {builtin: us_2023}
+
+# -----------------------------------------------------------------------------
+# EV classes.  Add, remove or rename freely.  In traffic mode the 'share' of
+# all classes without 'daily_vehicles' must sum to 1.
+#
+# Distributions: fixed, uniform, trunc_normal, lognormal, exponential,
+# triangular, beta, histogram, empirical, mixture.  'arrival' is the hour of
+# day (0-24), 'dwell' is in hours, 'arrival_soc' is 0-1.
+# -----------------------------------------------------------------------------
+classes:
+  - name: Short-Term Public DCFC
+    description: Pick-up / drop-off and short-term parkers using fast chargers.
+    share: 0.05
+    vehicles: passenger
+    charger: {type: DC, max_kw: 150}
+    chargers: 12             # optional: max simultaneously connected vehicles
+    arrival:
+      dist: mixture
+      components:
+        - {w: 0.55, dist: trunc_normal, mean: 8.0, sd: 2.5, low: 0, high: 24}
+        - {w: 0.45, dist: trunc_normal, mean: 18.5, sd: 2.5, low: 0, high: 24}
+    dwell: {dist: lognormal, median: 0.4, sigma: 0.5, low: 0.1, high: 2.0}
+    arrival_soc: {dist: beta, alpha: 2, beta: 4}
+
+  - name: Medium-Term Public L2
+    description: Day-trip travellers parking 10-20 h.
+    share: 0.35
+    vehicles: passenger
+    charger: {type: AC, max_kw: 7.2}
+    arrival:
+      dist: mixture
+      components:
+        - {w: 0.55, dist: trunc_normal, mean: 8.0, sd: 2.5, low: 0, high: 24}
+        - {w: 0.45, dist: trunc_normal, mean: 18.5, sd: 2.5, low: 0, high: 24}
+    dwell: {dist: uniform, low: 10, high: 20}
+    arrival_soc: {dist: beta, alpha: 4, beta: 4}
+
+  - name: Long-Term Public L2
+    description: Travellers parking several days.
+    share: 0.25
+    vehicles: passenger
+    charger: {type: AC, max_kw: 7.2}
+    arrival:
+      dist: mixture
+      components:
+        - {w: 0.55, dist: trunc_normal, mean: 8.0, sd: 2.5, low: 0, high: 24}
+        - {w: 0.45, dist: trunc_normal, mean: 18.5, sd: 2.5, low: 0, high: 24}
+    dwell: {dist: triangular, low: 24, mode: 96, high: 120}
+    arrival_soc: {dist: beta, alpha: 5, beta: 4}
+
+  - name: Employees
+    description: Shift and office staff.
+    share: 0.25
+    vehicles: passenger
+    charger: {type: AC, max_kw: 7.2}
+    arrival:
+      dist: mixture
+      components:
+        - {w: 0.45, dist: trunc_normal, mean: 5.8, sd: 0.6, low: 0, high: 24}
+        - {w: 0.35, dist: trunc_normal, mean: 7.8, sd: 0.6, low: 0, high: 24}
+        - {w: 0.20, dist: trunc_normal, mean: 14.5, sd: 0.7, low: 0, high: 24}
+    dwell: {dist: fixed, value: 8.25}
+    arrival_soc: {dist: beta, alpha: 5, beta: 5}
+
+  - name: Rental and Ride-Hail
+    description: Rental returns and taxis / TNC vehicles topping up quickly.
+    share: 0.10
+    vehicles: passenger
+    charger: {type: DC, max_kw: 150}
+    arrival: {dist: uniform, low: 5, high: 23}
+    dwell: {dist: uniform, low: 0.15, high: 0.5}
+    arrival_soc:
+      dist: mixture
+      components:
+        - {w: 0.5, dist: beta, alpha: 2, beta: 4}
+        - {w: 0.5, dist: beta, alpha: 6, beta: 2}
+
+  # Operational fleets are not tied to passenger traffic: give an absolute
+  # number of vehicles per day instead of a share.
+  - name: eGSE
+    description: Electric ground-support equipment charging between flights.
+    daily_vehicles: 40
+    sessions_per_vehicle: 6          # each vehicle plugs in ~6 times a day
+    chargers: 30
+    vehicles: {model: eGSE tug, battery_kwh: 50, ac_kw: 15, dc_kw: 0}
+    charger: {type: AC, max_kw: 12.2}
+    arrival: {dist: uniform, low: 5, high: 23}
+    dwell: {dist: exponential, mean: 0.3, low: 0.05, high: 2.0}
+    arrival_soc: {dist: beta, alpha: 8, beta: 2}
+
+outputs:
+  formats: [csv]             # add parquet for compact files: [csv, parquet]
+  connectivity: true         # per-class .npz plug-in matrices for optimisation
+  plots: true
+  plot_format: svg           # svg | png | pdf

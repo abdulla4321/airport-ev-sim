@@ -1,0 +1,163 @@
+# =============================================================================
+# San Francisco International Airport (SFO) case study
+#
+# Class sizes are the stall / vehicle counts used in the SFO EV charging report;
+# arrival, dwell and arrival-SOC distributions are the study's estimates
+# (see examples/sfo/README.md for the provenance and the assumptions).
+#
+#     airport-ev-sim run examples/sfo/config.yaml -o results/sfo
+# =============================================================================
+name: SFO EV charging (30% EV penetration)
+description: >
+  11 EV user classes at SFO. Demand is driven by stall counts scaled by the EV
+  fraction; arrival / dwell / SOC distributions follow the study assumptions.
+
+simulation:
+  start: 2025-01-06
+  days: 7
+  warmup_days: 5            # long-term parkers stay up to 5 days
+  resolution_min: 15
+  seed: 42
+  charging_strategy: uncontrolled
+  target_soc: 1.0
+
+demand:
+  mode: stalls
+  ev_fraction: 0.30         # share of each class's stalls used by EVs
+  scale_by_dwell: true      # multi-day parkers do not all turn over daily
+  daily_variation: poisson
+
+vehicle_mixes:
+  passenger: {builtin: us_2023}
+
+# Arrival distribution shared by most public classes: morning and evening
+# flight-bank peaks.
+x-flight-peaks: &flight_peaks
+  dist: mixture
+  components:
+    - {w: 0.55, dist: trunc_normal, mean: 8.0, sd: 2.5, low: 0, high: 24}
+    - {w: 0.45, dist: trunc_normal, mean: 18.5, sd: 2.5, low: 0, high: 24}
+
+classes:
+  - name: eGSE
+    description: Electric ground-support equipment; opportunistic charging between flights.
+    stalls: 1172
+    sessions_per_vehicle: 8          # plugs in ~8 times a day
+    vehicles: {model: eGSE generic, battery_kwh: 50, ac_kw: 15, dc_kw: 0}
+    charger: {type: AC, max_kw: 12.2}
+    arrival: *flight_peaks
+    dwell: {dist: exponential, mean: 0.2, low: 0.05, high: 2.0}
+    arrival_soc: {dist: beta, alpha: 8, beta: 2}   # batteries mostly full
+
+  - name: Retail DCFC
+    description: Public DC fast chargers on airport property.
+    stalls: 14
+    utilization: 0.15                # chargers busy 15 % of the day (US DCFC average)
+    vehicles: passenger
+    charger: {type: DC, max_kw: 350}
+    arrival: {dist: trunc_normal, mean: 10.0, sd: 3.5, low: 0, high: 24}
+    dwell: {dist: lognormal, median: 0.35, sigma: 0.45, low: 0.1, high: 1.5}
+    arrival_soc: {dist: beta, alpha: 2, beta: 4}
+
+  - name: SFO Shuttle Bus
+    description: Shuttle buses charging during overnight and mid-day downtime.
+    stalls: 12
+    sessions_per_vehicle: 6
+    vehicles: {model: Shuttle bus generic, battery_kwh: 350, ac_kw: 7.2, dc_kw: 350}
+    charger: {type: DC, max_kw: 350}
+    arrival:
+      dist: mixture
+      components:
+        - {w: 0.6, dist: trunc_normal, mean: 2.0, sd: 1.0, low: 0, high: 24}
+        - {w: 0.4, dist: trunc_normal, mean: 14.0, sd: 1.5, low: 0, high: 24}
+    dwell: {dist: lognormal, median: 0.5, sigma: 0.5, low: 0.15, high: 2.5}
+    arrival_soc: {dist: beta, alpha: 3, beta: 3}
+
+  - name: Rental Car QTA + Taxi / Ride App
+    description: Quick-turnaround rental returns (168 stalls) and taxi / TNC (36 stalls).
+    stalls: 204
+    utilization: 0.15                # chargers busy 15 % of the day (US DCFC average)
+    vehicles: passenger
+    charger: {type: DC, max_kw: 350}
+    arrival: *flight_peaks
+    dwell: {dist: uniform, low: 0.15, high: 0.46}   # 9-28 min cleaning / turn time
+    arrival_soc:
+      dist: mixture                                 # ~50% of returns need charging
+      components:
+        - {w: 0.5, dist: beta, alpha: 2, beta: 4}
+        - {w: 0.5, dist: beta, alpha: 6, beta: 2}
+
+  - name: Rental Car (Maintenance)
+    description: Rental cars waiting to be rented; maintenance / top-up charging.
+    stalls: 2245
+    vehicles: passenger
+    charger: {type: AC, max_kw: 7.2}
+    arrival: {dist: uniform, low: 0, high: 24}
+    dwell: {dist: lognormal, median: 12.0, sigma: 0.7, low: 1.0, high: 72.0}
+    arrival_soc: {dist: beta, alpha: 8, beta: 2}   # arrive from QTA at >= ~80%
+
+  - name: Public Medium-Term L2
+    description: Medium-term public parking; average stay 10-20 h.
+    stalls: 10329
+    vehicles: passenger
+    charger: {type: AC, max_kw: 7.2}
+    arrival: *flight_peaks
+    dwell: {dist: uniform, low: 10.0, high: 20.0}
+    arrival_soc: {dist: beta, alpha: 4, beta: 4}
+
+  - name: Public Short-Term DCFC
+    description: Short-term parkers and meeters / greeters topping up.
+    stalls: 17
+    utilization: 0.15                # chargers busy 15 % of the day (US DCFC average)
+    vehicles: passenger
+    charger: {type: DC, max_kw: 350}
+    arrival: *flight_peaks
+    dwell: {dist: lognormal, median: 0.4, sigma: 0.5, low: 0.1, high: 2.0}
+    arrival_soc: {dist: beta, alpha: 2, beta: 4}
+
+  - name: Public Long-Term
+    description: Long-term parking; most stay 3-5 days, < 5% stay under a day.
+    stalls: 9509
+    vehicles: passenger
+    charger: {type: AC, max_kw: 7.2}
+    arrival: *flight_peaks
+    dwell: {dist: triangular, low: 24.0, mode: 96.0, high: 120.0}
+    arrival_soc: {dist: beta, alpha: 5, beta: 4}
+
+  - name: Shift Employees
+    description: Shift waves peaking ~05:48, 14:00-15:00 and ~23:30; 8 h 15 min shifts.
+    stalls: 7825
+    vehicles: passenger
+    charger: {type: AC, max_kw: 7.2}
+    arrival:
+      dist: mixture
+      components:
+        - {w: 0.55, dist: trunc_normal, mean: 5.8, sd: 0.6, low: 0, high: 24}
+        - {w: 0.30, dist: trunc_normal, mean: 14.5, sd: 0.7, low: 0, high: 24}
+        - {w: 0.15, dist: trunc_normal, mean: 23.5, sd: 0.5, low: 0, high: 24}
+    dwell: {dist: fixed, value: 8.25}
+    arrival_soc: {dist: beta, alpha: 5, beta: 5}
+
+  - name: Office Employees
+    description: Office staff arriving just before 08:00; 8 h 15 min stays.
+    stalls: 2354
+    vehicles: passenger
+    charger: {type: AC, max_kw: 7.2}
+    arrival: {dist: trunc_normal, mean: 7.8, sd: 0.6, low: 5.5, high: 10.0}
+    dwell: {dist: fixed, value: 8.25}
+    arrival_soc: {dist: beta, alpha: 5, beta: 5}
+
+  - name: Trucks
+    description: Delivery trucks topping up while unloading (daytime).
+    stalls: 15
+    vehicles: {model: Truck generic, battery_kwh: 600, ac_kw: 7.2, dc_kw: 350}
+    charger: {type: DC, max_kw: 350}
+    arrival: {dist: uniform, low: 6, high: 14}
+    dwell: {dist: lognormal, median: 1.0, sigma: 0.6, low: 0.25, high: 6.0}
+    arrival_soc: {dist: beta, alpha: 3, beta: 4}
+
+outputs:
+  formats: [csv, parquet]
+  connectivity: true
+  plots: true
+  plot_format: svg
