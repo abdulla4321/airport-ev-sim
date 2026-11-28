@@ -167,7 +167,7 @@ ruff check . && ruff format --check .
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Citing
+## Citation
 
 If you use this software in academic work, please cite it using the metadata in
 [CITATION.cff](CITATION.cff).
